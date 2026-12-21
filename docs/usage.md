@@ -91,6 +91,19 @@ Good candidates are single-purpose clients that do not execute user-supplied cod
 language interpreters (`python*`, `node`, `perl`, `ruby`, …), `awk`/`sed`/`jq`, debuggers, and
 text tools that would just reprint input (`cat`, `tee`, `rev`, `base64`, `xxd`, `od`, editors…).
 
+### Overriding the restriction
+
+Sometimes the right tool *is* a script: a `python3 deploy.py` or a `bash` wrapper you trust. On
+the check-in page, tick **Allow restricted programs** and list them as usual (`python3, curl`).
+
+- The override applies to that one secret only, and the ticket marks each restricted program with ⚠.
+- Each run through a restricted program raises an approval card with a red warning, even if the
+  secret is in *Automatic* mode. Other programs on the same ticket keep running without asking.
+- Tick **Don't ask me before each use of them** to skip those approvals. Only do this for
+  short-lived, low-value secrets: the agent can then print the value in any form it likes.
+- The override exists only on the page. No CLI flag, socket operation or MCP tool can set it, so
+  an agent can suggest `--allow bash`, but only you can grant it.
+
 **Allowed, but think twice**: anything that runs code from the working directory or from its
 arguments. Examples: `git` (hooks, `core.sshCommand`, aliases), `make`, `npm`, `docker run`,
 `kubectl exec`, `ssh` with a remote command. These could pass the secret to code the caller
@@ -165,7 +178,7 @@ Run `cloakroom status` to see the PID, uptime and which hardening was applied.
 |---|---|
 | `not checked in: NAME` (exit 125) | Check it in, or run the suggested `cloakroom ask` command. |
 | `NAME may only be used by: …` | The program isn't on that secret's allowlist, or resolves to a different path (a wrapper or another install). Check it in again with the right program. |
-| `'bash' … would expose the secret` on check-in | Denylisted program. Allow the real tool instead of a shell wrapper. |
+| `'bash' … is restricted` on check-in | Allow the real tool instead of a shell wrapper, or tick *Allow restricted programs* if you mean it. |
 | `refusing to inject into environment variable` | You targeted `PATH`, `LD_*`, `PYTHON*` or similar. |
 | `the user denied this command` | Denied on the page, or nobody answered within 2 minutes. |
 | Page says *The cloakroom door is locked* | Login links are single-use and expire after 2 minutes. Run `cloakroom open`. |

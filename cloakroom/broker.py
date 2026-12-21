@@ -54,6 +54,10 @@ class Entry:
     max_uses: int | None = None
     uses: int = 0
     note: str = ""
+    # Restricted programs (shells, interpreters…) the user explicitly overrode,
+    # and whether runs through them skip the per-use approval.
+    restricted: list[str] = field(default_factory=list)
+    restricted_auto: bool = False
 
     def public(self) -> dict:
         return {
@@ -66,6 +70,8 @@ class Entry:
             "max_uses": self.max_uses,
             "uses": self.uses,
             "note": self.note,
+            "restricted": self.restricted,
+            "restricted_auto": self.restricted_auto,
         }
 
 
@@ -77,6 +83,7 @@ class Approval:
     program: str
     cwd: str
     created: float
+    restricted: bool = False
     event: threading.Event = field(default_factory=threading.Event)
     approved: bool | None = None
 
@@ -89,6 +96,7 @@ class Approval:
             "cwd": self.cwd,
             "created": self.created,
             "deadline": self.created + APPROVAL_TIMEOUT,
+            "restricted": self.restricted,
         }
 
 
@@ -208,7 +216,11 @@ class Broker:
 
     # ------------------------------------------------------- vault mutations
     def store(self, name: str, value: bytes, allow: list[str], ttl: int,
-              mode: str = "auto", max_uses: int | None = None, note: str = "") -> Entry:
+              mode: str = "auto", max_uses: int | None = None, note: str = "",
+              allow_restricted: bool = False, restricted_auto: bool = False) -> Entry:
+        """Check a secret in. `allow_restricted` is only ever set from the
+        browser page: no socket or MCP operation can store a secret, so an
+        agent cannot grant itself a shell or interpreter."""
         if not policy.valid_name(name):
             raise BrokerError("name must be UPPERCASE letters, digits and _ (e.g. GH_TOKEN)")
         value = value.strip()  # pasted tokens often carry a trailing newline or space
@@ -219,7 +231,7 @@ class Broker:
         if mode not in ("auto", "ask"):
             raise BrokerError("mode must be auto or ask")
         try:
-            resolved = policy.resolve_allowlist(allow)
+            resolved, restricted = policy.resolve_allowlist(allow, allow_restricted)
         except policy.PolicyError as exc:
             raise BrokerError(str(exc)) from None
         with self.lock:
@@ -229,11 +241,14 @@ class Broker:
             e = Entry(name=name, value=SecretBytes(value), allow=resolved,
                       ticket=self.next_ticket, created=time.time(),
                       expires_at=time.time() + ttl, mode=mode,
-                      max_uses=max_uses or None, note=note[:200])
+                      max_uses=max_uses or None, note=note[:200],
+                      restricted=restricted, restricted_auto=bool(restricted and restricted_auto))
             self.vault[name] = e
             for rid in [r for r, req in self.requests.items() if req["name"] == name]:
                 del self.requests[rid]
-            self._audit("checked-in", names=[name], allow=resolved, ttl=ttl, mode=mode)
+            self._audit("checked-in", names=[name], allow=resolved, ttl=ttl, mode=mode,
+                        **({"restricted": restricted, "why": "restricted override: "
+                            + ", ".join(os.path.basename(r) for r in restricted)} if restricted else {}))
             self.changed.notify_all()
             return e
 
@@ -354,10 +369,15 @@ class Broker:
                         f"{n} may only be used by: {', '.join(self.vault[n].allow)} "
                         f"(you asked for {program})"
                     )
-            needs_ok = any(self.vault[n].mode == "ask" for n in names)
+            restricted_run = any(program in self.vault[n].restricted for n in names)
+            needs_ok = any(
+                self.vault[n].mode == "ask"
+                or (program in self.vault[n].restricted and not self.vault[n].restricted_auto)
+                for n in names
+            )
 
         if needs_ok:
-            self._await_approval(names, argv, program, cwd)
+            self._await_approval(names, argv, program, cwd, restricted_run)
 
         with self.lock:
             entries = []
@@ -429,16 +449,17 @@ class Broker:
         with self.lock:
             self._audit("ran", names=names, command=shown_cmd, program=program,
                         exit_code=proc.returncode, redactions=result["redactions"],
-                        duration=result["duration"], timed_out=timed_out)
+                        duration=result["duration"], timed_out=timed_out,
+                        **({"restricted": True} if restricted_run else {}))
             for e in entries:
                 if e.max_uses and e.uses >= e.max_uses and self.vault.get(e.name) is e:
                     self._drop(e.name, "use limit reached")
             self.changed.notify_all()
         return result
 
-    def _await_approval(self, names, argv, program, cwd) -> None:
+    def _await_approval(self, names, argv, program, cwd, restricted=False) -> None:
         a = Approval(id=pysecrets.token_urlsafe(6), names=names, command=list(argv),
-                     program=program, cwd=cwd, created=time.time())
+                     program=program, cwd=cwd, created=time.time(), restricted=restricted)
         with self.lock:
             self.approvals[a.id] = a
             self.changed.notify_all()
@@ -637,7 +658,9 @@ class _WebHandler(http.server.BaseHTTPRequestHandler):
                 max_uses = int(body.get("max_uses") or 0) or None
                 e = b.store(body.get("name", "").strip(), value.encode("utf-8"),
                             body.get("allow") or [], ttl, body.get("mode", "auto"),
-                            max_uses, body.get("note", ""))
+                            max_uses, body.get("note", ""),
+                            allow_restricted=body.get("allow_restricted") is True,
+                            restricted_auto=body.get("restricted_auto") is True)
                 del value
                 return self._json(200, {"ok": True, "ticket": e.ticket})
             if path == "/api/forget":

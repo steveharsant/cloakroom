@@ -178,6 +178,59 @@ class BrokerTest(unittest.TestCase):
         with self.assertRaisesRegex(broker_mod.BrokerError, "empty"):
             self.b.store("TOK", b" \n\t ", ["wc"], 60)
 
+    # ---- restricted-program override -------------------------------------
+    def _decide_next(self, approve, seen=None):
+        def go():
+            for _ in range(100):
+                pending = self.b.state()["approvals"]
+                if pending:
+                    if seen is not None:
+                        seen.append(pending[0])
+                    self.b.decide(pending[0]["id"], approve)
+                    return
+                time.sleep(0.05)
+        threading.Thread(target=go).start()
+
+    def test_restricted_needs_override(self):
+        with self.assertRaisesRegex(broker_mod.BrokerError, "Allow restricted programs"):
+            self.b.store("TOK", SECRET.encode(), ["wc", "bash"], 60)
+
+    def test_restricted_override_requires_approval_per_use(self):
+        e = self.b.store("TOK", SECRET.encode(), ["wc", "bash"], 60, allow_restricted=True)
+        bash = policy.resolve("bash")
+        self.assertEqual(e.restricted, [bash])
+        self.assertIn(bash, e.allow)
+        # A normal allowed program still runs without approval (mode is auto).
+        r = self.run_cmd([WC, "-c"], stdin="TOK")
+        self.assertEqual(r["stdout"].strip(), str(len(SECRET)))
+        # The restricted one waits for approval, and the card is flagged.
+        seen = []
+        self._decide_next(True, seen)
+        r = self.run_cmd(["bash", "-c", 'echo "len=${#TOK}"'], env={"TOK": "TOK"})
+        self.assertEqual(r["stdout"].strip(), f"len={len(SECRET)}")
+        self.assertTrue(seen and seen[0]["restricted"])
+        self.assertTrue(self.b.state()["audit"][0].get("restricted"))
+        # Denied means it doesn't run.
+        self._decide_next(False)
+        with self.assertRaisesRegex(client.ClientError, "denied"):
+            self.run_cmd(["bash", "-c", "true"], env={"TOK": "TOK"})
+
+    def test_restricted_auto_skips_approval(self):
+        self.b.store("TOK", SECRET.encode(), ["bash"], 60, allow_restricted=True, restricted_auto=True)
+        r = self.run_cmd(["bash", "-c", 'printf %s "$TOK"'], env={"TOK": "TOK"})
+        self.assertEqual(r["exit_code"], 0)
+        self.assertNotIn(SECRET, r["stdout"])  # plain echo is still redacted
+        self.assertEqual(r["redactions"], 1)
+
+    def test_restricted_auto_ignored_without_override(self):
+        e = self.b.store("TOK", SECRET.encode(), ["wc"], 60, restricted_auto=True)
+        self.assertFalse(e.restricted_auto)
+
+    def test_agent_cannot_store_or_override_via_socket(self):
+        with self.assertRaisesRegex(client.ClientError, "unknown op"):
+            client.call({"op": "store", "name": "TOK", "value": "x", "allow": ["bash"],
+                         "allow_restricted": True}, autostart=False)
+
     def test_forget_wipes_buffer(self):
         e = self.b.store("TOK", SECRET.encode(), ["wc"], 60)
         buf = e.value._buf

@@ -12,7 +12,8 @@ agent reads it.
 
 - **Zero dependencies**: Python 3.10+ standard library only.
 - **Nothing on disk**: secrets live in RAM, are `mlock`ed where possible, and are zeroed on expiry.
-- **Per-secret allowlist**: a token for `gh` can only ever be handed to `gh`.
+- **Per-secret allowlist**: a token for `gh` can only ever be handed to `gh`. Shells and
+  interpreters are blocked unless you explicitly override, per secret, on the page.
 - **Human in the loop when you want it**: optional approve/deny for every use, with desktop notifications.
 - **CLI and MCP**: use it from a shell, or register it as an MCP server so the agent gets native tools.
 
@@ -149,6 +150,10 @@ The page runs on `127.0.0.1` on a random port and opens with a single-use login 
 
 - **Check in**: name, value (with show/hide), allowed programs, expiry (15m / 1h / 4h / 8h / 24h),
   approval mode, optional max uses, and a note.
+- **Restricted-program override**: tick *Allow restricted programs* to allowlist `bash`,
+  `python3`, `cat` and other programs that are normally refused. Each use of them then needs your
+  approval, unless you also tick *Don't ask me before each use of them*. The override can only be
+  set on the page; the agent cannot grant it.
 - **On the rack**: every secret as a ticket with its allowlist, a live expiry bar, its use count,
   a copy-ready usage example, **Reset to 1h** and **Forget**.
 - **Requests**: when the agent calls `ask`, a card shows what it wants and *why*. **Check it in**
@@ -192,7 +197,7 @@ output and accidental `echo`s. It does that in layers:
 | Layer | Defends against |
 |---|---|
 | No socket operation ever returns a value | The agent simply asking for it |
-| Allowlist pinned to real, symlink-free paths, plus a hard denylist of shells, interpreters and text tools | `printenv`, `bash -c 'echo $X'`, `rev`, `base64`, a fake `gh` earlier on `PATH` |
+| Allowlist pinned to real, symlink-free paths, plus a denylist of shells, interpreters and text tools (overridable only by you, on the page) | `printenv`, `bash -c 'echo $X'`, `rev`, `base64`, a fake `gh` earlier on `PATH` |
 | Environment scrubbing (`LD_*`, `PYTHON*`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`, pagers…) | Injecting code into an allowed program |
 | Output redaction: literal, reversed, hex, URL-encoded, JSON-escaped, and base64 at every byte alignment | Verbose logs, echoed headers, basic-auth blobs |
 | `PR_SET_DUMPABLE=0`, core dumps off, `mlock`, zeroing | Reading broker memory via ptrace or `/proc/<pid>/mem`; swap |
@@ -202,8 +207,9 @@ output and accidental `echo`s. It does that in layers:
 **What it is not:** a sandbox against a hostile process running as your own user. While an
 allowed program runs, the value sits in its environment, arguments or pipe, and anything running
 as you can read `/proc/<pid>/environ`. A program that runs code you control (`git` with hooks,
-`make`, `docker run`, `kubectl exec`) can hand the secret to that code. **Allowlist narrow,
-single-purpose tools**, and use *Ask me each time* when in doubt. Redaction is a safety net; the
+`make`, `docker run`, `kubectl exec`) can hand the secret to that code. The same goes for any
+restricted program you override. **Allowlist narrow, single-purpose tools**, and use *Ask me each
+time* when in doubt. Redaction is a safety net; the
 allowlist is the boundary.
 
 The full threat model is in [SECURITY.md](SECURITY.md).

@@ -70,25 +70,37 @@ def resolve(program: str, path_env: str | None = None) -> str:
     return real
 
 
-def resolve_allowlist(entries: list[str]) -> list[str]:
-    """Turn what the user typed ('gh', 'curl') into vetted absolute paths."""
+class RestrictedError(PolicyError):
+    """A restricted program was listed without the user's explicit override."""
+
+
+def resolve_allowlist(entries: list[str], allow_restricted: bool = False) -> tuple[list[str], list[str]]:
+    """Turn what the user typed ('gh', 'curl') into vetted absolute paths.
+
+    Returns (allowed, restricted): `restricted` is the subset that is normally
+    refused (shells, interpreters, text tools) and was let through only because
+    the user ticked the override on the check-in page."""
     out: list[str] = []
+    restricted: list[str] = []
     for raw in entries:
         entry = raw.strip()
         if not entry:
             continue
         real = resolve(entry)
-        for candidate in (entry, real):
-            if is_denied(candidate):
-                raise PolicyError(
-                    f"'{entry}' ({real}) can run arbitrary code or reprint its input, "
-                    "so it would expose the secret. Allow a specific tool instead."
+        if is_denied(entry) or is_denied(real):
+            if not allow_restricted:
+                raise RestrictedError(
+                    f"'{entry}' ({real}) is restricted: it can run arbitrary code or reprint "
+                    "its input, so it could expose the secret. Allow a specific tool instead, "
+                    "or tick 'Allow restricted programs' to override."
                 )
+            if real not in restricted:
+                restricted.append(real)
         if real not in out:
             out.append(real)
     if not out:
         raise PolicyError("allow at least one program")
-    return out
+    return out, restricted
 
 
 def scrub_env(env: dict[str, str]) -> dict[str, str]:

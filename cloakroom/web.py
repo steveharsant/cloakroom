@@ -34,6 +34,15 @@ input,select{width:100%;background:var(--panel2);border:1px solid var(--line);co
   border-radius:9px;padding:10px 12px;font:14px var(--mono);outline:none}
 input:focus{border-color:var(--brass)}
 input.upper{text-transform:uppercase}
+.override{margin-top:12px;border:1px dashed var(--line);border-radius:10px;padding:10px 12px}
+.override.on{border-color:var(--red);background:#2a1510}
+.check{display:flex;gap:9px;align-items:flex-start;margin:0;color:var(--ink);font-size:13px;cursor:pointer}
+.check input{width:auto;margin-top:3px;accent-color:var(--red)}
+.check.sub{margin-top:8px;padding-left:22px;color:var(--muted)}
+.override .warn{display:none;color:#f0a493;font-size:12px;margin-top:8px}
+.override.on .warn{display:block}
+.tag.restricted{background:#8a2c1a;color:#fff3e6;font-weight:700}
+.rwarn{color:#ffb3a3;font-weight:600;margin-top:6px}
 .row{display:flex;gap:10px}
 .row>*{flex:1}
 .pw{position:relative}
@@ -157,6 +166,14 @@ function seg(id, values, get, set) {
 seg('#ttl', [['15m','15m'],['1h','1h'],['4h','4h'],['8h','8h'],['24h','24h']], () => ttl, v => ttl = v);
 seg('#mode', [['auto','Automatic'],['ask','Ask me each time']], () => mode, v => mode = v);
 
+function syncOverride() {
+  const on = $('#restricted').checked;
+  $('#override').classList.toggle('on', on);
+  $('#restricted_auto').disabled = !on;
+  if (!on) $('#restricted_auto').checked = false;
+}
+$('#restricted').onchange = syncOverride;
+
 $('#reveal').onclick = () => { const i = $('#value');
   i.type = i.type === 'password' ? 'text' : 'password';
   $('#reveal').textContent = i.type === 'password' ? 'show' : 'hide'; };
@@ -166,14 +183,20 @@ $('#formcard').onsubmit = async ev => {
   $('#err').textContent = '';
   const body = {name: $('#name').value.trim().toUpperCase(), value: $('#value').value,
     allow: $('#allow').value.split(/[\s,]+/).filter(Boolean), ttl, mode,
-    max_uses: $('#uses').value, note: $('#note').value};
+    max_uses: $('#uses').value, note: $('#note').value,
+    allow_restricted: $('#restricted').checked, restricted_auto: $('#restricted_auto').checked};
   try {
     const r = await api('/api/secret', body);
     $('#value').value = ''; $('#value').type = 'password'; $('#reveal').textContent = 'show';
     $('#note').value = ''; $('#uses').value = '';
+    $('#restricted').checked = false; syncOverride();
     toast('Checked in. Ticket No. ' + r.ticket);
     focusReq = null; refresh();
-  } catch (e) { $('#err').textContent = e.message; }
+  } catch (e) {
+    $('#err').textContent = e.message;
+    if (/restricted/.test(e.message)) { $('#override').classList.add('flash');
+      setTimeout(() => $('#override').classList.remove('flash'), 1500); }
+  }
 };
 
 function fillFromRequest(r) {
@@ -199,6 +222,7 @@ function renderAlerts(st, now) {
       h('h3', {}, 'Claude wants to run a command with ', h('b', {}, a.names.join(', '))),
       h('pre', {}, shq(a.command)),
       h('div', {class: 'hint'}, 'program: ' + a.program + '  ·  cwd: ' + a.cwd),
+      a.restricted ? h('div', {class: 'rwarn'}, '⚠ Restricted program: it can run anything, including printing the secret. Read the command before approving.') : null,
       h('div', {class: 'actions'},
         h('button', {class: 'approve', onclick: () => api('/api/approval', {id: a.id, approve: true}).then(refresh)}, 'Approve'),
         h('button', {class: 'danger', onclick: () => api('/api/approval', {id: a.id, approve: false}).then(refresh)}, 'Deny'),
@@ -230,7 +254,11 @@ function renderTickets(st, now) {
         h('div', {class: 'tname'}, s.name),
         s.note ? h('div', {class: 'exp'}, s.note) : null,
         h('div', {class: 'meta'},
-          ...s.allow.map(a => h('span', {class: 'tag', title: a}, base(a))),
+          ...s.allow.map(a => s.restricted.includes(a)
+            ? h('span', {class: 'tag restricted', title: a + ' (restricted, overridden)'}, '⚠ ' + base(a))
+            : h('span', {class: 'tag', title: a}, base(a))),
+          s.restricted.length ? h('span', {class: 'tag restricted'},
+            s.restricted_auto ? 'restricted: no approval' : 'restricted: asks first') : null,
           h('span', {class: 'tag' + (s.mode === 'ask' ? ' ask' : '')}, s.mode === 'ask' ? 'asks first' : 'automatic'),
           h('span', {class: 'tag'}, s.uses + (s.max_uses ? '/' + s.max_uses : '') + ' uses')),
         h('div', {class: 'bar'}, h('i', {'data-exp': s.expires_at, 'data-life': life})),
@@ -251,7 +279,8 @@ function renderLedger(st) {
     if (a.why) what += ' (' + a.why + ')';
     if (a.purpose) what += ' — ' + a.purpose;
     return h('tr', {}, h('td', {}, clock(a.t)), h('td', {class: 'k ' + a.kind}, a.kind),
-      h('td', {}, what, a.redactions ? h('span', {class: 'red'}, '  ✂ ' + a.redactions + ' redacted') : null));
+      h('td', {}, what, a.restricted === true ? h('span', {class: 'red'}, '  ⚠ restricted') : null,
+        a.redactions ? h('span', {class: 'red'}, '  ✂ ' + a.redactions + ' redacted') : null));
   });
   $('#ledger').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', {}, 'nothing yet'))]));
 }
@@ -322,7 +351,13 @@ APP_HTML = f"""<!doctype html>
   <button type="button" id="reveal">show</button></div>
   <label for="allow">Programs allowed to use it</label>
   <input id="allow" placeholder="gh, curl" required spellcheck="false">
-  <div class="hint">Leading/trailing whitespace is trimmed. Shells, interpreters and tools like cat/sed/env are refused: they could print it.</div>
+  <div class="hint">Leading/trailing whitespace is trimmed. Shells, interpreters and tools like cat/sed/env are restricted: they could print it.</div>
+  <div class="override" id="override">
+    <label class="check"><input type="checkbox" id="restricted"> Allow restricted programs (bash, python, cat, sed…)</label>
+    <label class="check sub"><input type="checkbox" id="restricted_auto" disabled> Don't ask me before each use of them</label>
+    <div class="warn">⚠ A restricted program can print the secret in a form redaction won't catch.
+      Every use needs your approval unless you tick the box above.</div>
+  </div>
   <label>Expires after</label><div class="seg" id="ttl"></div>
   <label>When Claude uses it</label><div class="seg" id="mode"></div>
   <div class="row">

@@ -113,6 +113,9 @@ def _call_tool(name: str, args: dict) -> dict:
             if not r["secrets"] and not r["requests"]:
                 return _text("No secrets checked in.")
             lines = [f"{s['name']}: allow={','.join(s['allow'])} mode={s['mode']} uses={s['uses']}"
+                     + (f" restricted={','.join(s['restricted'])}"
+                        f"{'(no approval)' if s['restricted_auto'] else '(approval per use)'}"
+                        if s.get("restricted") else "")
                      f"{'/' + str(s['max_uses']) if s['max_uses'] else ''} "
                      f"expires_in={int(s['expires_at'] - time.time())}s" for s in r["secrets"]]
             lines += [f"(pending request) {q['name']}: {q['purpose']}" for q in r["requests"]]

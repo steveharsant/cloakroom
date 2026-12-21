@@ -17,8 +17,10 @@ Assuming the agent only interacts through ordinary commands and Cloakroom's inte
 2. **Values reach only the programs you named.** A run is allowed only if the program's real path
    matches the allowlist fixed at check-in. Path tricks (a fake `gh` earlier on `PATH`, symlinks)
    don't match.
-3. **Programs that would simply print the value cannot be allowlisted.** Shells, launchers,
-   interpreters and text-munging tools are refused at check-in.
+3. **Programs that would simply print the value are refused unless you override.** Shells,
+   launchers, interpreters and text-munging tools are refused at check-in. You can override
+   this per secret, but only on the page (no socket, CLI or MCP path can set it). Each use of an
+   overridden program then needs your approval, unless you opt out of that too.
 4. **Code injection through the environment is stripped**: `LD_*`, `DYLD_*`, `PYTHON*`,
    `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PERL5*`, `RUBY*`, `GIT_SSH*`, `GIT_CONFIG_*`, `GIT_ASKPASS`,
    pagers and editors are removed from the child's environment and cannot be injection targets.
@@ -53,6 +55,9 @@ Be clear-eyed about these:
   it is given. Cloakroom keeps the value out of the agent's context; it does not police where
   allowed programs send it. Use *Ask me each time* for high-value secrets so you can see each
   destination.
+- **Overridden restricted programs.** If you allowlist `bash`, `python3` and the like, the
+  caller can print the value in any form. With per-use approval on (the default), you are the
+  control: read each command before approving it. With it off, assume the agent can see the value.
 - **Arbitrary transformations.** Redaction catches common encodings, not encryption, hashing,
   splitting or bespoke encodings performed by an allowed program.
 - **Root or kernel compromise.** Out of scope.

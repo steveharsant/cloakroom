@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-21
+
+- **Restricted-program override.** On the check-in page, *Allow restricted programs* lets you
+  allowlist shells, interpreters and text tools (`bash`, `python3`, `cat`…) for a single secret.
+  Each use of them needs approval (with a red warning) unless you also tick *Don't ask me before
+  each use of them*. The override can only be set on the page, never by the agent.
+- Tickets, approval cards and the ledger mark restricted programs and runs.
+
 ## 0.1.0 — 2026-12-18
 
 First release.
